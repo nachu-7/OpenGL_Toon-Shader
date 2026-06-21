@@ -26,3 +26,16 @@ OBJモデルに対してライティングを行い、明るさを段階化す�
 - Visual Studio
 
 概念の理解、デバッグの相談等にAIツールを利用しました。
+
+## 参考資料(覚えてる範囲)
+
+OpenGL学習
+- https://tokoik.github.io/GLFWdraft.pdf
+- https://learnopengl.com/Getting-started/OpenGL
+- https://thebookofshaders.com/?lan=jp
+- https://qiita.com/Aqua-218/items/a1f2eaaf1bc37b60a7e7
+- https://qiita.com/upiscium/items/722ca42dcfea4b1b4326
+  
+トゥーンシェーダ
+- https://www.lighthouse3d.com/tutorials/glsl-12-tutorial/toon-shading-version-i/
+- https://code-c.hatenablog.com/entry/2014/03/14/193121
