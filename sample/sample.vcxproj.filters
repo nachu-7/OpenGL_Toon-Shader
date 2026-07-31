@@ -45,4 +45,12 @@
       <Filter>shaders</Filter>
     </None>
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="shader_m.h">
+      <Filter>shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="camera.h">
+      <Filter>shaders</Filter>
+    </ClInclude>
+  </ItemGroup>
 </Project>

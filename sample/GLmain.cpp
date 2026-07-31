@@ -3,6 +3,10 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+
+#include "shader_m.h"
+#include "camera.h"
+
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -19,8 +23,8 @@ const std::string LIGHT_CUBE_FRAG_PATH = "lighting_cube.frag";
 const std::string MODEL_PATH = "suzanne.obj";
 // 画面サイズ
 // 録画用にサイズ変更　デバッグは800 600推奨
-const int SCR_WIDTH = 1280;
-const int SCR_HEIGHT = 720;
+const int SCR_WIDTH = 800; // 1280
+const int SCR_HEIGHT = 600; // 720
 // フルスクリーンウィンドウ関係
 bool isFullscreen = false;
 bool fullscreenKeyPressed = true;
@@ -28,17 +32,11 @@ int windowedX = 100;
 int windowedY = 100;
 int windowedWidth = SCR_WIDTH;
 int windowedHeight = SCR_HEIGHT;
-// カメラ初期位置関係
-glm::vec3 cameraPos = glm::vec3(0.0f, 0.0f, 5.0f);
-glm::vec3 cameraFront = glm::vec3(0.0f, 0.0f, -1.0f);
-glm::vec3 cameraUp = glm::vec3(0.0f, 1.0f, 0.0f);
-// カメラマウス操作関係
+// カメラ・マウス操作関係
+Camera camera(glm::vec3(0.0f, 0.0f, 5.0f));
 bool firstMouse = true;
-float yaw = -90.0f;
-float pitch = 0.0f;
 float lastX = SCR_WIDTH / 2.0;
 float lastY = SCR_HEIGHT / 2.0;
-float fov = 45.0f;
 // フレーム時間管理
 float deltaTime = 0.0f;
 float lastFrame = 0.0f;
@@ -57,8 +55,6 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos);
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset);
 void processInput(GLFWwindow* window);
 void toggleFullscreen(GLFWwindow* window);
-std::string loadShaderSource(const std::string& path);
-GLuint createShaderProgram(const std::string& vertexPath, const std::string& fragmentPath);
 OBJIndex parseOBJIndex(const std::string& token);
 bool loadOBJ(const std::string& path, std::vector<float>& outVertices);
 
@@ -108,229 +104,194 @@ int main() {
    glCullFace(GL_BACK);
    glFrontFace(GL_CCW);
 
-   // アウトラインシェーダプログラムの作成
-   GLuint outlineShader = createShaderProgram(OUTLINE_VERT_PATH, OUTLINE_FRAG_PATH);
-   if (!outlineShader) {
-	  glfwTerminate();
-	  return -1;
-   }
+   {
+	  // アウトラインシェーダプログラムの作成
+	  Shader outlineShader(OUTLINE_VERT_PATH, OUTLINE_FRAG_PATH);
+	  // トゥーンシェーダープログラムの作成
+	  Shader toonShader(TOON_VERT_PATH, TOON_FRAG_PATH);
+	  // 光源シェーダープログラムの作成
+	  Shader lightCubeShader(LIGHT_CUBE_VERT_PATH, LIGHT_CUBE_FRAG_PATH);
+	  if (!outlineShader.isValid() || !toonShader.isValid() || !lightCubeShader.isValid()) {
+		 std::cerr << "Failed to createt shader programs" << "\n";
+		 return -1;
+	  }
 
-   // トゥーンシェーダープログラムの作成
-   GLuint toonShader = createShaderProgram(TOON_VERT_PATH, TOON_FRAG_PATH);
-   if (!toonShader) {
-	  glfwTerminate();
-	  return -1;
-   }
+	  // OBJモデルの読み込み
+	  std::vector<float> modelVertices;
+	  if (!loadOBJ(MODEL_PATH, modelVertices)) {
+		 glfwTerminate();
+		 return -1;
+	  }
 
-   // 光源シェーダープログラムの作成
-   GLuint lightCubeShader = createShaderProgram(LIGHT_CUBE_VERT_PATH, LIGHT_CUBE_FRAG_PATH);
-   if (!lightCubeShader) {
-	  glfwTerminate();
-	  return -1;
-   }
+	  // OBJモデル頂点数
+	  GLsizei modelVertexCount = static_cast<GLsizei>(modelVertices.size() / 6);
 
-   // OBJモデルの読み込み
-   std::vector<float> modelVertices;
-   if (!loadOBJ(MODEL_PATH, modelVertices)) {
-	  glfwTerminate();
-	  return -1;
-   }
-
-   // OBJモデル頂点数
-   GLsizei modelVertexCount = static_cast<GLsizei>(modelVertices.size() / 6);
-
-   // OBJモデル用のVAO, VBO
-   GLuint modelVAO, modelVBO;
-   glGenVertexArrays(1, &modelVAO);
-   glGenBuffers(1, &modelVBO);
-   // VAOの設定
-   glBindVertexArray(modelVAO);
-   // VBOの設定
-   glBindBuffer(GL_ARRAY_BUFFER, modelVBO);
-   glBufferData(GL_ARRAY_BUFFER, modelVertices.size() * sizeof(float), modelVertices.data(), GL_STATIC_DRAW);
-   // 頂点属性の設定
-   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
-   glEnableVertexAttribArray(0);
-   // 法線属性の設定
-   glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
-   glEnableVertexAttribArray(1);
-   glBindVertexArray(0);
-
-
-   // 光源用キューブ頂点データ
-   float cubeVertices[] = {
-	  -0.5f, -0.5f, -0.5f,
-	   0.5f, -0.5f, -0.5f,
-	   0.5f,  0.5f, -0.5f,
-	   0.5f,  0.5f, -0.5f,
-	  -0.5f,  0.5f, -0.5f,
-	  -0.5f, -0.5f, -0.5f,
-
-	  -0.5f, -0.5f,  0.5f,
-	   0.5f, -0.5f,  0.5f,
-	   0.5f,  0.5f,  0.5f,
-	   0.5f,  0.5f,  0.5f,
-	  -0.5f,  0.5f,  0.5f,
-	  -0.5f, -0.5f,  0.5f,
-
-	  -0.5f,  0.5f,  0.5f,
-	  -0.5f,  0.5f, -0.5f,
-	  -0.5f, -0.5f, -0.5f,
-	  -0.5f, -0.5f, -0.5f,
-	  -0.5f, -0.5f,  0.5f,
-	  -0.5f,  0.5f,  0.5f,
-
-	   0.5f,  0.5f,  0.5f,
-	   0.5f,  0.5f, -0.5f,
-	   0.5f, -0.5f, -0.5f,
-	   0.5f, -0.5f, -0.5f,
-	   0.5f, -0.5f,  0.5f,
-	   0.5f,  0.5f,  0.5f,
-
-	  -0.5f, -0.5f, -0.5f,
-	   0.5f, -0.5f, -0.5f,
-	   0.5f, -0.5f,  0.5f,
-	   0.5f, -0.5f,  0.5f,
-	  -0.5f, -0.5f,  0.5f,
-	  -0.5f, -0.5f, -0.5f,
-
-	  -0.5f,  0.5f, -0.5f,
-	   0.5f,  0.5f, -0.5f,
-	   0.5f,  0.5f,  0.5f,
-	   0.5f,  0.5f,  0.5f,
-	  -0.5f,  0.5f,  0.5f,
-	  -0.5f,  0.5f, -0.5f
-   };
-
-   // 光源キューブ用のVAO, VBO
-   GLuint lightCubeVAO, lightCubeVBO;
-   glGenVertexArrays(1, &lightCubeVAO);
-   glGenBuffers(1, &lightCubeVBO);
-   // VAOの設定
-   glBindVertexArray(lightCubeVAO);
-   // VBOの設定
-   glBindBuffer(GL_ARRAY_BUFFER, lightCubeVBO);
-   glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
-   // 頂点属性の設定
-   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
-   glEnableVertexAttribArray(0);
-   glBindVertexArray(0);
-
-   // アウトラインシェーダのUniformLocation取得
-   GLint outlineModelLoc = glGetUniformLocation(outlineShader, "model");
-   GLint outlineViewLoc = glGetUniformLocation(outlineShader, "view");
-   GLint outlineProjectionLoc = glGetUniformLocation(outlineShader, "projection");
-
-   // トゥーンシェーダのUniformLocation取得
-   GLint toonModelLoc = glGetUniformLocation(toonShader, "model");
-   GLint toonViewLoc = glGetUniformLocation(toonShader, "view");
-   GLint toonProjectionLoc = glGetUniformLocation(toonShader, "projection");
-
-   GLint objectColorLoc = glGetUniformLocation(toonShader, "objectColor");
-   GLint lightColorLoc = glGetUniformLocation(toonShader, "lightColor");
-   GLint lightPosLoc = glGetUniformLocation(toonShader, "lightPos");
-   GLint viewPosLoc = glGetUniformLocation(toonShader, "viewPos");
-
-   // 光源シェーダのUniformLocation取得
-   GLint lightCubeModelLoc = glGetUniformLocation(lightCubeShader, "model");
-   GLint lightCubeViewLoc = glGetUniformLocation(lightCubeShader, "view");
-   GLint lightCubeProjectionLoc = glGetUniformLocation(lightCubeShader, "projection");
-
-   // メインループ
-   while (!glfwWindowShouldClose(window)) {
-	  // フレーム時間
-	  float currentFrame = static_cast<float>(glfwGetTime());
-	  deltaTime = currentFrame - lastFrame;
-	  lastFrame = currentFrame;
-
-	  // 入力処理
-	  processInput(window);
-
-	  // 画面クリア
-	  glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-	  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-	  // projection設定 視野角
-	  glm::mat4 projection = glm::mat4(1.0f);
-	  projection = glm::perspective(glm::radians(fov), (float)windowedWidth / (float)windowedHeight, 0.1f, 100.0f);
-
-	  // view設定 カメラ移動
-	  glm::mat4 view = glm::mat4(1.0f);
-	  view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
-
-	  // モデルの基本スケール
-	  // 大きすぎる、小さすぎる場合に調整
-	  float modelScale = 1.0f;
-
-	  // アウトラインシェーダプログラムの使用
-	  glUseProgram(outlineShader);
-	  // 前面を捨てて、背面だけ描く
-	  glCullFace(GL_FRONT);
-	  // model設定
-	  glm::mat4 outlineModel = glm::mat4(1.0f);
-	  outlineModel = glm::scale(outlineModel, glm::vec3(modelScale * 1.05f));
-	  glUniformMatrix4fv(outlineModelLoc, 1, GL_FALSE, glm::value_ptr(outlineModel));
-	  glUniformMatrix4fv(outlineViewLoc, 1, GL_FALSE, glm::value_ptr(view));
-	  glUniformMatrix4fv(outlineProjectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
+	  // OBJモデル用のVAO, VBO
+	  GLuint modelVAO, modelVBO;
+	  glGenVertexArrays(1, &modelVAO);
+	  glGenBuffers(1, &modelVBO);
+	  // VAOの設定
 	  glBindVertexArray(modelVAO);
-	  glDrawArrays(GL_TRIANGLES, 0, modelVertexCount);
-	  // 通常描画に戻す
-	  glCullFace(GL_BACK);
+	  // VBOの設定
+	  glBindBuffer(GL_ARRAY_BUFFER, modelVBO);
+	  glBufferData(GL_ARRAY_BUFFER, modelVertices.size() * sizeof(float), modelVertices.data(), GL_STATIC_DRAW);
+	  // 頂点属性の設定
+	  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+	  glEnableVertexAttribArray(0);
+	  // 法線属性の設定
+	  glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+	  glEnableVertexAttribArray(1);
+	  glBindVertexArray(0);
 
-	  // トゥーンシェーダプログラムの使用
-	  glUseProgram(toonShader);
-	  glUniform3f(objectColorLoc, 0.31f, 0.52f, 0.0f);
-	  glUniform3f(lightColorLoc, 1.0f, 1.0f, 1.0f);
-	  // 光源の位置
-	  lightPos.x = 2.0f * sin(static_cast<float>(glfwGetTime()));
-	  lightPos.y = 0.0f;
-	  lightPos.z = 1.5f * cos(static_cast<float>(glfwGetTime()));
-	  glUniform3f(lightPosLoc, lightPos.x, lightPos.y, lightPos.z);
-	  glUniform3f(viewPosLoc, cameraPos.x, cameraPos.y, cameraPos.z);
-	  // model設定
-	  glm::mat4 model = glm::mat4(1.0f);
-	  model = glm::scale(model, glm::vec3(modelScale));
-	  glUniformMatrix4fv(toonModelLoc, 1, GL_FALSE, glm::value_ptr(model));
-	  glUniformMatrix4fv(toonViewLoc, 1, GL_FALSE, glm::value_ptr(view));
-	  glUniformMatrix4fv(toonProjectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
-	  glBindVertexArray(modelVAO);
-	  glDrawArrays(GL_TRIANGLES, 0, modelVertexCount);
 
-	  // 光源キューブ描画ではカリングを一時的にOFF
-	  glDisable(GL_CULL_FACE);
-	  // 光源シェーダプログラムの使用
-	  glUseProgram(lightCubeShader);
-	  // model設定
-	  glm::mat4 lightModel = glm::mat4(1.0f);
-	  lightModel = glm::translate(lightModel, lightPos);
-	  lightModel = glm::scale(lightModel, glm::vec3(0.15f));
-	  glUniformMatrix4fv(lightCubeModelLoc, 1, GL_FALSE, glm::value_ptr(lightModel));
-	  glUniformMatrix4fv(lightCubeViewLoc, 1, GL_FALSE, glm::value_ptr(view));
-	  glUniformMatrix4fv(lightCubeProjectionLoc, 1, GL_FALSE, glm::value_ptr(projection));
+	  // 光源用キューブ頂点データ
+	  float cubeVertices[] = {
+		 -0.5f, -0.5f, -0.5f,
+		  0.5f, -0.5f, -0.5f,
+		  0.5f,  0.5f, -0.5f,
+		  0.5f,  0.5f, -0.5f,
+		 -0.5f,  0.5f, -0.5f,
+		 -0.5f, -0.5f, -0.5f,
+
+		 -0.5f, -0.5f,  0.5f,
+		  0.5f, -0.5f,  0.5f,
+		  0.5f,  0.5f,  0.5f,
+		  0.5f,  0.5f,  0.5f,
+		 -0.5f,  0.5f,  0.5f,
+		 -0.5f, -0.5f,  0.5f,
+
+		 -0.5f,  0.5f,  0.5f,
+		 -0.5f,  0.5f, -0.5f,
+		 -0.5f, -0.5f, -0.5f,
+		 -0.5f, -0.5f, -0.5f,
+		 -0.5f, -0.5f,  0.5f,
+		 -0.5f,  0.5f,  0.5f,
+
+		  0.5f,  0.5f,  0.5f,
+		  0.5f,  0.5f, -0.5f,
+		  0.5f, -0.5f, -0.5f,
+		  0.5f, -0.5f, -0.5f,
+		  0.5f, -0.5f,  0.5f,
+		  0.5f,  0.5f,  0.5f,
+
+		 -0.5f, -0.5f, -0.5f,
+		  0.5f, -0.5f, -0.5f,
+		  0.5f, -0.5f,  0.5f,
+		  0.5f, -0.5f,  0.5f,
+		 -0.5f, -0.5f,  0.5f,
+		 -0.5f, -0.5f, -0.5f,
+
+		 -0.5f,  0.5f, -0.5f,
+		  0.5f,  0.5f, -0.5f,
+		  0.5f,  0.5f,  0.5f,
+		  0.5f,  0.5f,  0.5f,
+		 -0.5f,  0.5f,  0.5f,
+		 -0.5f,  0.5f, -0.5f
+	  };
+
+	  // 光源キューブ用のVAO, VBO
+	  GLuint lightCubeVAO, lightCubeVBO;
+	  glGenVertexArrays(1, &lightCubeVAO);
+	  glGenBuffers(1, &lightCubeVBO);
+	  // VAOの設定
 	  glBindVertexArray(lightCubeVAO);
-	  glDrawArrays(GL_TRIANGLES, 0, 36);
-	  // 次のフレーム用に戻す
-	  glEnable(GL_CULL_FACE);
-	  glCullFace(GL_BACK);
+	  // VBOの設定
+	  glBindBuffer(GL_ARRAY_BUFFER, lightCubeVBO);
+	  glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), cubeVertices, GL_STATIC_DRAW);
+	  // 頂点属性の設定
+	  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+	  glEnableVertexAttribArray(0);
+	  glBindVertexArray(0);
 
-	  // バッファの入れ替え
-	  glfwSwapBuffers(window);
-	  // マウスやキーボードなどのイベント処理
-	  // これがないとウィンドウが応答しなくなる
-	  glfwPollEvents();
+	  // メインループ
+	  while (!glfwWindowShouldClose(window)) {
+		 // フレーム時間
+		 float currentFrame = static_cast<float>(glfwGetTime());
+		 deltaTime = currentFrame - lastFrame;
+		 lastFrame = currentFrame;
+
+		 // 入力処理
+		 processInput(window);
+
+		 // 画面クリア
+		 glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+		 glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+		 // projection設定 視野角
+		 glm::mat4 projection = glm::mat4(1.0f);
+		 projection = glm::perspective(glm::radians(camera.Fov), (float)windowedWidth / (float)windowedHeight, 0.1f, 100.0f);
+
+		 // view設定 カメラ移動
+		 glm::mat4 view = glm::mat4(1.0f);
+		 view = camera.GetViewMatrix();
+
+		 // モデルの基本スケール
+		 // 大きすぎる、小さすぎる場合に調整
+		 float modelScale = 1.0f;
+
+		 // アウトラインシェーダプログラムの使用
+		 outlineShader.use();
+		 // 前面を捨てて、背面だけ描く
+		 glCullFace(GL_FRONT);
+		 // model設定
+		 glm::mat4 outlineModel = glm::mat4(1.0f);
+		 outlineModel = glm::scale(outlineModel, glm::vec3(modelScale * 1.05f));
+		 outlineShader.setMat4("model", outlineModel);
+		 outlineShader.setMat4("view", view);
+		 outlineShader.setMat4("projection", projection);
+		 glBindVertexArray(modelVAO);
+		 glDrawArrays(GL_TRIANGLES, 0, modelVertexCount);
+		 // 通常描画に戻す
+		 glCullFace(GL_BACK);
+
+		 // トゥーンシェーダプログラムの使用
+		 toonShader.use();
+		 toonShader.setVec3("objectColor", glm::vec3(0.31f, 0.52f, 0.0f));
+		 toonShader.setVec3("lightColor", glm::vec3(1.0f));
+		 // 光源の位置
+		 lightPos.x = 2.0f * sin(static_cast<float>(glfwGetTime()));
+		 lightPos.y = 0.0f;
+		 lightPos.z = 1.5f * cos(static_cast<float>(glfwGetTime()));
+		 toonShader.setVec3("lightPos", lightPos);
+		 toonShader.setVec3("viewPos", camera.CameraPosition);
+		 // model設定
+		 glm::mat4 model = glm::mat4(1.0f);
+		 model = glm::scale(model, glm::vec3(modelScale));
+		 toonShader.setMat4("model", model);
+		 toonShader.setMat4("view", view);
+		 toonShader.setMat4("projection", projection);
+		 glBindVertexArray(modelVAO);
+		 glDrawArrays(GL_TRIANGLES, 0, modelVertexCount);
+
+		 // 光源キューブ描画ではカリングを一時的にOFF
+		 glDisable(GL_CULL_FACE);
+		 // 光源シェーダプログラムの使用
+		 lightCubeShader.use();
+		 // model設定
+		 glm::mat4 lightModel = glm::mat4(1.0f);
+		 lightModel = glm::translate(lightModel, lightPos);
+		 lightModel = glm::scale(lightModel, glm::vec3(0.15f));
+		 lightCubeShader.setMat4("model", lightModel);
+		 lightCubeShader.setMat4("view", view);
+		 lightCubeShader.setMat4("projection", projection);
+		 glBindVertexArray(lightCubeVAO);
+		 glDrawArrays(GL_TRIANGLES, 0, 36);
+		 // 次のフレーム用に戻す
+		 glEnable(GL_CULL_FACE);
+		 glCullFace(GL_BACK);
+
+		 // バッファの入れ替え
+		 glfwSwapBuffers(window);
+		 // マウスやキーボードなどのイベント処理
+		 // これがないとウィンドウが応答しなくなる
+		 glfwPollEvents();
+	  }
+	  // リソース解放
+	  glDeleteVertexArrays(1, &modelVAO);
+	  glDeleteBuffers(1, &modelVBO);
+	  glDeleteVertexArrays(1, &lightCubeVAO);
+	  glDeleteBuffers(1, &lightCubeVBO);
    }
-
-   // リソース解放
-   glDeleteVertexArrays(1, &modelVAO);
-   glDeleteBuffers(1, &modelVBO);
-
-   glDeleteVertexArrays(1, &lightCubeVAO);
-   glDeleteBuffers(1, &lightCubeVBO);
-
-   glDeleteProgram(toonShader);
-   glDeleteProgram(outlineShader);
-   glDeleteProgram(lightCubeShader);
-
    // 作成したウィンドウを破棄
    glfwDestroyWindow(window);
    // GLFWライブラリを終了
@@ -364,46 +325,19 @@ void mouse_callback(GLFWwindow* window, double xposIn, double yposIn) {
    float yoffset = lastY - ypos;
    lastX = xpos;
    lastY = ypos;
-   
-   // マウス感度
-   float sensitivity = 0.1f;
-   xoffset *= sensitivity;
-   yoffset *= sensitivity;
 
-   yaw += xoffset;
-   pitch += yoffset;
-
-   //上下視点の上限下限値設定
-   if (pitch > 89.0f) {
-	  pitch = 89.0f;
-   }
-   if (pitch < -89.0f) {
-	  pitch = -89.0f;
-   }
-
-   // 方向ベクトル計算
-   glm::vec3 direction;
-   direction.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
-   direction.y = sin(glm::radians(pitch));
-   direction.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
-   cameraFront = glm::normalize(direction);
+   camera.ProcessMouseMovement(xoffset, yoffset);
 }
 
 
 // マウススクロールの拡大縮小関数
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) {
-   fov -= (float)yoffset;
-   if (fov < 1.0f) {
-	  fov = 1.0f;
-   }
-   if (fov > 45.0f) {
-	  fov = 45.0f;
-   }
+   camera.ProcessMouseScroll(static_cast<float>(yoffset));
 }
 
 
 // 入力処理関数
-void processInput(GLFWwindow* window) {
+void processInput(GLFWwindow * window) {
    // ESCでウィンドウ閉じる
    if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
 	  glfwSetWindowShouldClose(window, true);
@@ -417,18 +351,17 @@ void processInput(GLFWwindow* window) {
 	  fullscreenKeyPressed = false;
    }
    // WSADでの移動
-   const float cameraSpeed = static_cast<float>(2.5 * deltaTime);
    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
-	  cameraPos += cameraSpeed * cameraFront;
+	  camera.ProcessKeyboardInput(FORWARD, deltaTime);
    }
    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
-	  cameraPos -= cameraSpeed * cameraFront;
+	  camera.ProcessKeyboardInput(BACKWARD, deltaTime);
    }
    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
-	  cameraPos -= glm::normalize(glm::cross(cameraFront, cameraUp)) * cameraSpeed;
+	  camera.ProcessKeyboardInput(LEFT, deltaTime);
    }
    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
-	  cameraPos += glm::normalize(glm::cross(cameraFront, cameraUp)) * cameraSpeed;
+	  camera.ProcessKeyboardInput(RIGHT, deltaTime);
    }
 }
 
@@ -456,82 +389,6 @@ void toggleFullscreen(GLFWwindow* window) {
 
    // 切り替え直後のマウスジャンプ防止
    firstMouse = true;
-}
-
-
-//シェーダファイルのオープン関数
-std::string loadShaderSource(const std::string& path) {
-   std::ifstream file(path);
-   if (!file.is_open()) {
-	  std::cerr << "Failed to open\n" << path << std::endl;
-	  return "";
-   }
-
-   std::stringstream buffer;
-   buffer << file.rdbuf();
-   return buffer.str();
-}
-
-
-// シェーダープログラムの作成関数
-GLuint createShaderProgram(const std::string& vertexPath, const std::string& fragmentPath) {
-   // 頂点シェーダーのコンパイル
-   std::string vertexCode = loadShaderSource(vertexPath);
-   const GLchar* vertexSource = vertexCode.c_str();
-   GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
-   glShaderSource(vertexShader, 1, &vertexSource, nullptr);
-   glCompileShader(vertexShader);
-
-   // コンパイルエラーチェック
-   GLint success;
-   GLchar infoLog[512];
-   glGetShaderiv(vertexShader, GL_COMPILE_STATUS, &success);
-   if (!success) {
-	  glGetShaderInfoLog(vertexShader, 512, nullptr, infoLog);
-	  std::cerr << "ERROR::VERTEX_SHADER::COMPILATION_FAILED\n" << infoLog << std::endl;
-	  glDeleteShader(vertexShader);
-	  return 0;
-   }
-
-   // フラグメントシェーダーのコンパイル
-   std::string fragmentCode = loadShaderSource(fragmentPath);
-   const GLchar* fragmentSource = fragmentCode.c_str();
-   GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
-   glShaderSource(fragmentShader, 1, &fragmentSource, nullptr);
-   glCompileShader(fragmentShader);
-
-   // コンパイルエラーチェック
-   glGetShaderiv(fragmentShader, GL_COMPILE_STATUS, &success);
-   if (!success) {
-	  glGetShaderInfoLog(fragmentShader, 512, nullptr, infoLog);
-	  std::cerr << "ERROR::FRAGMENT_SHADER::COMPILATION_FAILED\n" << infoLog << std::endl;
-	  glDeleteShader(vertexShader);
-	  glDeleteShader(fragmentShader);
-	  return 0;
-   }
-
-   // シェーダープログラムのリンク
-   GLuint shaderProgram = glCreateProgram();
-   glAttachShader(shaderProgram, vertexShader);
-   glAttachShader(shaderProgram, fragmentShader);
-   glLinkProgram(shaderProgram);
-
-   // リンクエラーチェック
-   glGetProgramiv(shaderProgram, GL_LINK_STATUS, &success);
-   if (!success) {
-	  glGetProgramInfoLog(shaderProgram, 512, nullptr, infoLog);
-	  std::cerr << "ERROR::SHADER_PROGRAM::LINKING_FAILED\n" << infoLog << std::endl;
-	  glDeleteShader(vertexShader);
-	  glDeleteShader(fragmentShader);
-	  glDeleteShader(shaderProgram);
-	  return 0;
-   }
-
-   // シェーダーオブジェクトの削除
-   glDeleteShader(vertexShader);
-   glDeleteShader(fragmentShader);
-
-   return shaderProgram;
 }
 
 
